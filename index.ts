@@ -53,17 +53,35 @@ export default function (pi: ExtensionAPI) {
 		for (const server of servers) {
 			const client = new SkillClient(server);
 			let entries;
+			// Gate on the server's declaration, as the SEP-2640 spec and
+			// Claude Code do: only call skills/list after server/discover
+			// declares the Skills extension (plus resources, on
+			// revision 2026-07-28). A server that errors on discover or
+			// doesn't declare the extension is skipped without probing.
+			// A discover failure is usually not a warning: most
+			// configured servers predate the 2026-07-28 revision or
+			// require auth this extension does not supply (e.g. HTTP
+			// 401), so it is the expected outcome for non-Skills
+			// servers. The one exception is a server pinned to
+			// `"2026-07-28"` in mcp.json: the user opted into the
+			// stateless revision, so a failure there is unexpected.
+			let discovery;
 			try {
-				// Gate on the server's declaration, as the SEP-2640 spec and
-				// Claude Code do: only call skills/list after server/discover
-				// declares the Skills extension (plus resources, on
-				// revision 2026-07-28). A server that errors on discover or
-				// doesn't declare the extension is skipped without probing.
-				const discovery = await client.discover();
-				if (!supportsSkills(discovery)) {
-					notify(`${server.url}: server/discover does not declare the Skills extension; skipping`, "info");
-					continue;
-				}
+				discovery = await client.discover();
+			} catch (error) {
+				notify(
+					`${server.url}: skills discovery failed: ${(error as Error).message}`,
+					server.protocol === "2026-07-28" ? "warning" : "info",
+				);
+				continue;
+			}
+			if (!supportsSkills(discovery)) {
+				notify(`${server.url}: server/discover does not declare the Skills extension; skipping`, "info");
+				continue;
+			}
+			// The server declared the Skills extension, so a
+			// skills/list failure is unexpected and stays a warning.
+			try {
 				entries = await client.listSkills();
 			} catch (error) {
 				notify(`${server.url}: skills discovery failed: ${(error as Error).message}`, "warning");

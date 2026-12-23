@@ -213,6 +213,104 @@ test("a server that is down does not break discovery", async () => {
 	assert.equal(result.skillPaths.length, 1, "the healthy server still materializes");
 });
 
+test("a server/discover failure is info unless pinned to 2026-07-28; a skills/list failure is a warning", async () => {
+	// e.g. an auth-gated server (HTTP 401) that this extension cannot
+	// authenticate to: discover never succeeds, so no Skills can be
+	// expected from it. A server that does declare Skills and then
+	// fails skills/list is a genuine problem.
+	const unauthenticatedHandler = (_req: unknown, res: { writeHead: (...args: unknown[]) => void; end: (body: string) => void }) => {
+		res.writeHead(401, { "content-type": "application/json" });
+		res.end(JSON.stringify({ error: "unauthorized" }));
+	};
+	const unauthenticated = createServer(unauthenticatedHandler);
+	// Same 401, but pinned to the stateless revision in mcp.json: the user
+	// opted into 2026-07-28, so the failure is unexpected and a warning.
+	const pinnedUnauthenticated = createServer(unauthenticatedHandler);
+	const brokenList = createServer(async (req, res) => {
+		let body = "";
+		req.on("data", (chunk) => (body += chunk));
+		req.on("end", () => {
+			const request = JSON.parse(body);
+			if (request.method === "server/discover") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({
+					jsonrpc: "2.0", id: request.id,
+					result: {
+						supportedVersions: ["2026-07-28"],
+						capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
+					},
+				}));
+			} else {
+				res.writeHead(500, { "content-type": "application/json" });
+				res.end(JSON.stringify({ error: "boom" }));
+			}
+		});
+	});
+	const urls: Record<string, string> = {};
+	try {
+		for (const [name, srv] of [["unauthenticated", unauthenticated], ["pinnedUnauthenticated", pinnedUnauthenticated], ["brokenList", brokenList]] as const) {
+			await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+			urls[name] = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+		}
+		const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
+		const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+		await writeMcpJson(agentDir, {
+			unauthenticated: { url: urls.unauthenticated },
+			pinnedUnauthenticated: { url: urls.pinnedUnauthenticated, protocol: "2026-07-28" },
+			brokenList: { url: urls.brokenList },
+		});
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
+		const result = await discover(loadExtension(), process.cwd());
+		assert.deepEqual(result.skillPaths, []);
+		assert.ok(
+			result.notifications.some(
+				(n) => n.type === "info" && n.message.includes(`${urls.unauthenticated}:`) && n.message.includes("returned HTTP 401"),
+			),
+			`expected an info notification for the 401, got ${JSON.stringify(result.notifications)}`,
+		);
+		assert.ok(
+			result.notifications.some(
+				(n) => n.type === "warning" && n.message.includes(`${urls.pinnedUnauthenticated}:`) && n.message.includes("returned HTTP 401"),
+			),
+			`expected a warning notification for the pinned server's 401, got ${JSON.stringify(result.notifications)}`,
+		);
+		assert.ok(
+			!result.notifications.some(
+				(n) => n.type === "warning" && n.message.includes(`${urls.unauthenticated}:`),
+			),
+			`expected no warning for the unpinned 401, got ${JSON.stringify(result.notifications)}`,
+		);
+		assert.ok(
+			result.notifications.some(
+				(n) => n.type === "warning" && n.message.includes(`${urls.brokenList}:`) && n.message.includes("returned HTTP 500"),
+			),
+			`expected a warning notification for the skills/list failure, got ${JSON.stringify(result.notifications)}`,
+		);
+	} finally {
+		unauthenticated.close();
+		pinnedUnauthenticated.close();
+		brokenList.close();
+	}
+});
+
+test("loadConfiguredServers carries the protocol pin through, dropping unrecognized values", async () => {
+	const { loadConfiguredServers } = await import("../src/mcp-config.ts");
+	const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+	await writeMcpJson(agentDir, {
+		pinned: { url: "http://pinned/mcp", protocol: "2026-07-28" },
+		auto: { url: "http://auto/mcp", protocol: "auto" },
+		unpinned: { url: "http://unpinned/mcp" },
+		bogus: { url: "http://bogus/mcp", protocol: "2025-11-25" },
+	});
+	const { servers } = await loadConfiguredServers({ agentDir, cwd: process.cwd(), projectTrusted: false });
+	const byName = Object.fromEntries(servers.map((server) => [server.name, server]));
+	assert.equal(byName.pinned.protocol, "2026-07-28");
+	assert.equal(byName.auto.protocol, "auto");
+	assert.equal(byName.unpinned.protocol, undefined);
+	assert.equal(byName.bogus.protocol, undefined);
+});
+
 test("project .pi/mcp.json is only read when the project is trusted", async () => {
 	const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
 	const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));

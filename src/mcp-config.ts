@@ -25,6 +25,11 @@ export interface ConfiguredServer {
 	name: string;
 	url: string;
 	headers?: Record<string, string>;
+	/** Pi's `protocol` pin for this server, when set to a recognized value.
+	 * A hint only: Pi speaks the stateless revision exclusively when it is
+	 * `"2026-07-28"`, but that still does not prove the server declares
+	 * the Skills extension, so `server/discover` is still required. */
+	protocol?: "2026-07-28" | "auto";
 }
 
 type Entry = Record<string, unknown>;
@@ -141,7 +146,14 @@ export async function loadConfiguredServers(options: {
 		}
 		try {
 			const headers = await resolveHeaders(entry.headers, name);
-			servers.push({ name, url: entry.url, ...(headers ? { headers } : {}) });
+			servers.push({
+				name,
+				url: entry.url,
+				...(headers ? { headers } : {}),
+				...(entry.protocol === "2026-07-28" || entry.protocol === "auto"
+					? { protocol: entry.protocol }
+					: {}),
+			});
 		} catch (error) {
 			notify(`skipping ${name}: ${(error as Error).message}`, "warning");
 		}
