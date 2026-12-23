@@ -1,0 +1,16 @@
+{
+  "name": "pi-mcp-skills",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Pi extension: fetch MCP Skills (SEP-2640) from Streamable HTTP servers and materialize them locally via resources_discover",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
