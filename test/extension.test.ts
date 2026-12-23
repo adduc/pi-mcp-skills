@@ -128,6 +128,22 @@ test("a server that is down does not break discovery", async () => {
 	assert.equal(result.skillPaths.length, 1, "the healthy server still materializes");
 });
 
+test("with no PI_MCP_SKILLS_SERVERS configured, discovery is a no-op", async () => {
+	delete process.env.PI_MCP_SKILLS_SERVERS;
+	delete process.env.PI_MCP_SKILLS_REGISTER_TOOLS;
+	const handlers = new Map<string, (...args: unknown[]) => unknown>();
+	const registered: Array<[string, unknown]> = [];
+	extension({
+		on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.set(event, handler),
+		registerMcpServer: (name: string, config: unknown) => registered.push([name, config]),
+	} as never);
+	assert.deepEqual(registered, [], "no servers should be registered");
+	const result = (await handlers.get("resources_discover")!({ reason: "startup" }, {})) as {
+		skillPaths: string[];
+	};
+	assert.deepEqual(result.skillPaths, []);
+});
+
 test("verifyBytes and frontmatterFields reject bad manifests", async () => {
 	const bytes = Buffer.from("hello");
 	assert.doesNotThrow(() => verifyBytes("skill://x/SKILL.md", `sha256:${sha256Hex(bytes)}`, 5, bytes));

@@ -11,8 +11,8 @@
  * Configuration (environment variables):
  *   PI_MCP_SKILLS_SERVERS       JSON array of server entries. Each entry is
  *                               a URL string or { url, name?, headers?,
- *                               description?, registerTools? }. Defaults to
- *                               hello-skills-mcp at http://127.0.0.1:18080/mcp.
+ *                               description?, registerTools? }. There is no
+ *                               default: if unset, no servers are queried.
  *   PI_MCP_SKILLS_CACHE_DIR     Cache root. Default: ~/.cache/pi-mcp-skills
  *   PI_MCP_SKILLS_REGISTER_TOOLS "false" to skip registering the servers'
  *                               tools with Pi (skills are still fetched).
@@ -36,22 +36,18 @@ interface ServerConfig extends SkillClientOptions {
 	registerTools?: boolean;
 }
 
-function defaultServers(): ServerConfig[] {
-	return [{ url: "http://127.0.0.1:18080/mcp", name: "hello-skills" }];
-}
-
 function parseServers(raw: string | undefined): ServerConfig[] {
-	if (!raw) return defaultServers();
+	if (!raw) return [];
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(raw);
 	} catch (error) {
 		console.error(`[pi-mcp-skills] PI_MCP_SKILLS_SERVERS is not valid JSON: ${(error as Error).message}`);
-		return defaultServers();
+		return [];
 	}
-	if (!Array.isArray(parsed) || parsed.length === 0) {
-		console.error("[pi-mcp-skills] PI_MCP_SKILLS_SERVERS must be a non-empty JSON array");
-		return defaultServers();
+	if (!Array.isArray(parsed)) {
+		console.error("[pi-mcp-skills] PI_MCP_SKILLS_SERVERS must be a JSON array");
+		return [];
 	}
 	const servers: ServerConfig[] = [];
 	for (const entry of parsed) {
@@ -62,7 +58,7 @@ function parseServers(raw: string | undefined): ServerConfig[] {
 			console.error(`[pi-mcp-skills] skipping invalid server entry: ${JSON.stringify(entry)}`);
 		}
 	}
-	return servers.length ? servers : defaultServers();
+	return servers;
 }
 
 function serverName(server: ServerConfig, index: number): string {

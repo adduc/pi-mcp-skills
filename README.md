@@ -39,9 +39,7 @@ does). The client sends `_meta` plus the `MCP-Protocol-Version`,
 ## Configure
 
 ```sh
-# Default: hello-skills-mcp at http://127.0.0.1:18080/mcp
-pi -e ./index.ts
-
+# No servers by default: set PI_MCP_SKILLS_SERVERS to fetch any skills.
 # Explicit servers (URL string, or { url, name?, headers?, description? })
 PI_MCP_SKILLS_SERVERS='[{"url":"http://127.0.0.1:18080/mcp","name":"hello-skills"}]' pi -e ./index.ts
 PI_MCP_SKILLS_CACHE_DIR=/tmp/skills-cache pi -e ./index.ts
