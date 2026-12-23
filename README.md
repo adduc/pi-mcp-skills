@@ -13,8 +13,13 @@ directly over Streamable HTTP instead of going through Pi's MCP client.
 ## How it works
 
 1. On `resources_discover` (startup and `/reload`), for each configured
-   server it calls `skills/list` and, for every entry, `resources/read`
-   for each manifest file.
+   server it calls `server/discover` first and only proceeds when the
+   result declares revision `2026-07-28`, the `resources` capability, and
+   the `io.modelcontextprotocol/skills` extension (as the SEP-2640 spec
+   and Claude Code do). Servers that fail `server/discover` or do not
+   declare the extension are skipped without a `skills/list` call. For
+   declaring servers it calls `skills/list` and, for every entry,
+   `resources/read` for each manifest file.
 2. Every file is verified against the manifest's byte size and `sha256:`
    digest, and the `SKILL.md` frontmatter `name`/`description` are compared
    with the entry, before anything is written. Files are written via a

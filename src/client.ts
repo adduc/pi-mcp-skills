@@ -21,6 +21,34 @@ export interface SkillEntry {
 	resources: SkillResource[] | "dynamic";
 }
 
+export interface ServerDiscovery {
+	supportedVersions?: string[];
+	capabilities?: {
+		resources?: Record<string, unknown>;
+		extensions?: Record<string, Record<string, unknown>>;
+		[capability: string]: unknown;
+	};
+}
+
+/**
+ * Whether a `server/discover` result declares the Skills extension, the
+ * way the SEP-2640 spec and Claude Code gate on it: the server must
+ * support revision 2026-07-28 and declare both the `resources`
+ * capability (skill files are served via `resources/read`) and the
+ * `io.modelcontextprotocol/skills` extension. An empty extension object
+ * counts; `directoryRead` is optional. Clients must not call
+ * `skills/list`/`skills/get` before observing this declaration.
+ */
+export function supportsSkills(discovery: ServerDiscovery): boolean {
+	if (!discovery.supportedVersions?.includes("2026-07-28")) return false;
+	const capabilities = discovery.capabilities;
+	if (!capabilities || typeof capabilities.resources !== "object" || capabilities.resources === null) {
+		return false;
+	}
+	const extension = capabilities.extensions?.["io.modelcontextprotocol/skills"];
+	return typeof extension === "object" && extension !== null;
+}
+
 export interface SkillClientOptions {
 	url: string;
 	headers?: Record<string, string>;
@@ -106,6 +134,11 @@ export class SkillClient {
 			throw new SkillClientError(`${method} response has no result`);
 		}
 		return message.result as T;
+	}
+
+	/** Fetch the server's `server/discover` result (capabilities + supported revisions). */
+	async discover(): Promise<ServerDiscovery> {
+		return this.request<ServerDiscovery>("server/discover");
 	}
 
 	async listSkills(): Promise<SkillEntry[]> {

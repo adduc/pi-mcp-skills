@@ -26,7 +26,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { SkillClient } from "./src/client.ts";
+import { SkillClient, supportsSkills } from "./src/client.ts";
 import { debugLog } from "./src/debug.ts";
 import { loadConfiguredServers } from "./src/mcp-config.ts";
 import { MaterializeError, materializeSkill, pruneStaleCache } from "./src/materialize.ts";
@@ -50,9 +50,19 @@ export default function (pi: ExtensionAPI) {
 			const client = new SkillClient(server);
 			let entries;
 			try {
+				// Gate on the server's declaration, as the SEP-2640 spec and
+				// Claude Code do: only call skills/list after server/discover
+				// declares the Skills extension (plus resources, on
+				// revision 2026-07-28). A server that errors on discover or
+				// doesn't declare the extension is skipped without probing.
+				const discovery = await client.discover();
+				if (!supportsSkills(discovery)) {
+					debugLog(`${server.url}: server/discover does not declare the Skills extension; skipping`);
+					continue;
+				}
 				entries = await client.listSkills();
 			} catch (error) {
-				debugLog(`${server.url}: skills/list failed: ${(error as Error).message}`);
+				debugLog(`${server.url}: skills discovery failed: ${(error as Error).message}`);
 				continue;
 			}
 			for (const entry of entries) {

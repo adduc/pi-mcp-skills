@@ -49,7 +49,15 @@ before(async () => {
 				]),
 			};
 			let result: unknown;
-			if (request.method === "skills/list") result = { resultType: "complete", skills: [entry] };
+			if (request.method === "server/discover") {
+				result = {
+					supportedVersions: ["2026-07-28"],
+					capabilities: {
+						resources: {},
+						extensions: { "io.modelcontextprotocol/skills": { directoryRead: true } },
+					},
+				};
+			} else if (request.method === "skills/list") result = { resultType: "complete", skills: [entry] };
 			else if (request.method === "skills/get") {
 				assert.equal(request.params.uri, entry.uri);
 				assert.equal(req.headers["mcp-name"], entry.uri);
@@ -120,6 +128,61 @@ test("resources_discover materializes skills from the configured HTTP servers", 
 	assert.equal(await readFile(join(dir, "references", "tone.md"), "utf8"), TONE_MD);
 	const marker = JSON.parse(await readFile(join(dir, ".pi-mcp-skills-manifest.json"), "utf8"));
 	assert.equal(marker.entry.uri, "skill://greet/SKILL.md");
+});
+
+test("servers that do not declare the Skills extension are not probed with skills/list", async () => {
+	// A server that answers skills/list but does not declare the extension
+	// (or lacks resources) must be skipped after server/discover alone.
+	const listCalls: string[] = [];
+	const variants: Record<string, unknown> = {
+		noExtension: {
+			supportedVersions: ["2026-07-28"],
+			capabilities: { resources: {}, tools: {} },
+		},
+		noResources: {
+			supportedVersions: ["2026-07-28"],
+			capabilities: { extensions: { "io.modelcontextprotocol/skills": {} } },
+		},
+	};
+	const urls: Record<string, string> = {};
+	const servers: Server[] = [];
+	for (const [name, discovery] of Object.entries(variants)) {
+		const srv = createServer(async (req, res) => {
+			let body = "";
+			req.on("data", (chunk) => (body += chunk));
+			req.on("end", () => {
+				const request = JSON.parse(body);
+				if (request.method === "server/discover") {
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: discovery }));
+				} else if (request.method === "skills/list") {
+					listCalls.push(name);
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { resultType: "complete", skills: [] } }));
+				} else {
+					res.writeHead(400, { "content-type": "application/json" });
+					res.end(JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code: -32601, message: "unknown method" } }));
+				}
+			});
+		});
+		servers.push(srv);
+		await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+		urls[name] = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+	}
+	try {
+		const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
+		const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+		await writeMcpJson(agentDir, {
+			noExtension: { url: urls.noExtension },
+			noResources: { url: urls.noResources },
+		});
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
+		assert.deepEqual((await discover(loadExtension(), process.cwd())).skillPaths, []);
+		assert.deepEqual(listCalls, [], "skills/list must not be called without the declaration");
+	} finally {
+		for (const srv of servers) srv.close();
+	}
 });
 
 test("a server that is down does not break discovery", async () => {
