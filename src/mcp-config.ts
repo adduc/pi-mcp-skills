@@ -17,6 +17,7 @@ import { exec } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { debugLog } from "./debug.ts";
 
 const execAsync = promisify(exec);
 
@@ -39,7 +40,7 @@ async function readMcpServersFile(path: string): Promise<Map<string, Entry> | nu
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		console.error(`[pi-mcp-skills] ${path}: not valid JSON: ${(error as Error).message}`);
+		debugLog(`${path}: not valid JSON: ${(error as Error).message}`);
 		return null;
 	}
 	const servers = (parsed as { mcpServers?: unknown })?.mcpServers;
@@ -127,8 +128,8 @@ export async function loadConfiguredServers(options: {
 		if (entry.enabled === false || typeof entry.url !== "string" || "command" in entry) continue;
 		configuredUrls.push(entry.url);
 		if ("oauth" in entry || "auth" in entry) {
-			console.error(
-				`[pi-mcp-skills] skipping ${name}: oauth/auth servers need Pi-managed tokens; skills fetch only uses headers`,
+			debugLog(
+				`skipping ${name}: oauth/auth servers need Pi-managed tokens; skills fetch only uses headers`,
 			);
 			continue;
 		}
@@ -136,7 +137,7 @@ export async function loadConfiguredServers(options: {
 			const headers = await resolveHeaders(entry.headers, name);
 			servers.push({ name, url: entry.url, ...(headers ? { headers } : {}) });
 		} catch (error) {
-			console.error(`[pi-mcp-skills] skipping ${name}: ${(error as Error).message}`);
+			debugLog(`skipping ${name}: ${(error as Error).message}`);
 		}
 	}
 	return { servers, configuredUrls };

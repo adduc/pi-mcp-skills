@@ -10,9 +10,11 @@
  *
  * The servers queried are the HTTP MCP servers already configured for Pi
  * in `mcp.json` (`<agent-dir>/mcp.json`, plus `<cwd>/.pi/mcp.json` when
- * the project is trusted) — no separate server list is needed. The only
- * extension-specific setting is the cache root:
+ * the project is trusted) — no separate server list is needed. The
+ * extension-specific settings are:
  *   PI_MCP_SKILLS_CACHE_DIR     Default: ~/.cache/pi-mcp-skills
+ *   PI_MCP_SKILLS_DEBUG=1       Enable diagnostic logging to stderr;
+ *                               off by default (Pi has no silent logger)
  *
  * Servers must speak the stateless MCP 2026-07-28 revision over
  * Streamable HTTP with plain-JSON responses (hello-skills-mcp does).
@@ -25,6 +27,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { SkillClient } from "./src/client.ts";
+import { debugLog } from "./src/debug.ts";
 import { loadConfiguredServers } from "./src/mcp-config.ts";
 import { MaterializeError, materializeSkill, pruneStaleCache } from "./src/materialize.ts";
 
@@ -49,18 +52,18 @@ export default function (pi: ExtensionAPI) {
 			try {
 				entries = await client.listSkills();
 			} catch (error) {
-				console.error(`[pi-mcp-skills] ${server.url}: skills/list failed: ${(error as Error).message}`);
+				debugLog(`${server.url}: skills/list failed: ${(error as Error).message}`);
 				continue;
 			}
 			for (const entry of entries) {
 				try {
 					const dir = await materializeSkill(client, server.url, entry, cacheRoot);
 					skillPaths.push(dir);
-					console.error(`[pi-mcp-skills] materialized ${entry.uri} -> ${dir}`);
+					debugLog(`materialized ${entry.uri} -> ${dir}`);
 				} catch (error) {
 					const reason =
 						error instanceof MaterializeError ? error.message : (error as Error).message;
-					console.error(`[pi-mcp-skills] ${server.url}: skipping ${entry.uri}: ${reason}`);
+					debugLog(`${server.url}: skipping ${entry.uri}: ${reason}`);
 				}
 			}
 		}

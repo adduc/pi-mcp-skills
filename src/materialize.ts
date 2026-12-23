@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SkillClient, SkillEntry } from "./client.ts";
+import { debugLog } from "./debug.ts";
 
 export class MaterializeError extends Error {}
 
@@ -38,7 +39,7 @@ export async function pruneStaleCache(cacheRoot: string, configuredUrls: string[
 	for (const entry of entries) {
 		if (entry.isDirectory() && /^[0-9a-f]{16}$/.test(entry.name) && !live.has(entry.name)) {
 			await rm(join(cacheRoot, entry.name), { recursive: true, force: true });
-			console.error(`[pi-mcp-skills] pruned stale cache for removed server: ${entry.name}`);
+			debugLog(`pruned stale cache for removed server: ${entry.name}`);
 		}
 	}
 }
