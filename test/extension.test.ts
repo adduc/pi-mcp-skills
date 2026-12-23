@@ -131,6 +131,12 @@ test("resources_discover materializes skills from the configured HTTP servers", 
 	const handlers = loadExtension();
 	const result = await discover(handlers, process.cwd());
 	assert.equal(result.skillPaths.length, 1);
+	assert.ok(
+		result.notifications.some(
+			(n) => n.type === "info" && n.message.includes("1 of 1 MCP servers implement Skills; 1 skill loaded"),
+		),
+		`expected a summary info notification, got ${JSON.stringify(result.notifications)}`,
+	);
 	const dir = result.skillPaths[0];
 	assert.equal(await readFile(join(dir, "SKILL.md"), "utf8"), SKILL_MD);
 	assert.equal(await readFile(join(dir, "references", "tone.md"), "utf8"), TONE_MD);
@@ -190,10 +196,14 @@ test("servers that do not declare the Skills extension are not probed with skill
 		assert.deepEqual(result.skillPaths, []);
 		assert.deepEqual(listCalls, [], "skills/list must not be called without the declaration");
 		assert.ok(
+			!result.notifications.some((n) => n.message.includes("does not declare the Skills extension")),
+			`expected no per-server info notification, got ${JSON.stringify(result.notifications)}`,
+		);
+		assert.ok(
 			result.notifications.some(
-				(n) => n.type === "info" && n.message.includes("does not declare the Skills extension"),
+				(n) => n.type === "info" && n.message.includes("0 of 2 MCP servers implement Skills; 0 skills loaded"),
 			),
-			`expected an info notification, got ${JSON.stringify(result.notifications)}`,
+			`expected a summary info notification, got ${JSON.stringify(result.notifications)}`,
 		);
 	} finally {
 		for (const srv of servers) srv.close();
@@ -211,9 +221,15 @@ test("a server that is down does not break discovery", async () => {
 	process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
 	const result = await discover(loadExtension(), process.cwd());
 	assert.equal(result.skillPaths.length, 1, "the healthy server still materializes");
+	assert.ok(
+		result.notifications.some(
+			(n) => n.type === "info" && n.message.includes("1 of 2 MCP servers implement Skills; 1 skill loaded"),
+		),
+		`expected a summary info notification, got ${JSON.stringify(result.notifications)}`,
+	);
 });
 
-test("a server/discover failure is info unless pinned to 2026-07-28; a skills/list failure is a warning", async () => {
+test("an unpinned discover failure is silent, a pinned one is a warning, and a skills/list failure is a warning", async () => {
 	// e.g. an auth-gated server (HTTP 401) that this extension cannot
 	// authenticate to: discover never succeeds, so no Skills can be
 	// expected from it. A server that does declare Skills and then
@@ -264,10 +280,8 @@ test("a server/discover failure is info unless pinned to 2026-07-28; a skills/li
 		const result = await discover(loadExtension(), process.cwd());
 		assert.deepEqual(result.skillPaths, []);
 		assert.ok(
-			result.notifications.some(
-				(n) => n.type === "info" && n.message.includes(`${urls.unauthenticated}:`) && n.message.includes("returned HTTP 401"),
-			),
-			`expected an info notification for the 401, got ${JSON.stringify(result.notifications)}`,
+			!result.notifications.some((n) => n.message.includes(`${urls.unauthenticated}:`)),
+			`expected no notification for the unpinned 401, got ${JSON.stringify(result.notifications)}`,
 		);
 		assert.ok(
 			result.notifications.some(
@@ -276,10 +290,10 @@ test("a server/discover failure is info unless pinned to 2026-07-28; a skills/li
 			`expected a warning notification for the pinned server's 401, got ${JSON.stringify(result.notifications)}`,
 		);
 		assert.ok(
-			!result.notifications.some(
-				(n) => n.type === "warning" && n.message.includes(`${urls.unauthenticated}:`),
+			result.notifications.some(
+				(n) => n.type === "info" && n.message.includes("1 of 3 MCP servers implement Skills; 0 skills loaded"),
 			),
-			`expected no warning for the unpinned 401, got ${JSON.stringify(result.notifications)}`,
+			`expected a summary info notification, got ${JSON.stringify(result.notifications)}`,
 		);
 		assert.ok(
 			result.notifications.some(

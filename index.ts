@@ -20,9 +20,11 @@
  *
  * Servers must speak the stateless MCP 2026-07-28 revision over
  * Streamable HTTP with plain-JSON responses (hello-skills-mcp does).
- * A server that fails is skipped with a diagnostic; other servers and
- * Pi's own skills still load. Re-runs on every `resources_discover`
- * (startup and /reload), re-fetching fresh manifests.
+ * A server that fails is skipped; other servers and Pi's own skills
+ * still load. One info notification at the end of each run reports
+ * how many servers implement Skills and how many skills were loaded.
+ * Re-runs on every `resources_discover` (startup and /reload),
+ * re-fetching fresh manifests.
  */
 
 import { homedir } from "node:os";
@@ -50,6 +52,7 @@ export default function (pi: ExtensionAPI) {
 		// does not leave them advertised from stale cache files.
 		await pruneStaleCache(cacheRoot, configuredUrls, notify);
 		const skillPaths: string[] = [];
+		let skillsServers = 0;
 		for (const server of servers) {
 			const client = new SkillClient(server);
 			let entries;
@@ -58,27 +61,28 @@ export default function (pi: ExtensionAPI) {
 			// declares the Skills extension (plus resources, on
 			// revision 2026-07-28). A server that errors on discover or
 			// doesn't declare the extension is skipped without probing.
-			// A discover failure is usually not a warning: most
-			// configured servers predate the 2026-07-28 revision or
-			// require auth this extension does not supply (e.g. HTTP
-			// 401), so it is the expected outcome for non-Skills
-			// servers. The one exception is a server pinned to
-			// `"2026-07-28"` in mcp.json: the user opted into the
-			// stateless revision, so a failure there is unexpected.
+			// A discover failure is usually silent: most configured
+			// servers predate the 2026-07-28 revision or require auth
+			// this extension does not supply (e.g. HTTP 401), so it
+			// is the expected outcome for non-Skills servers, and
+			// the end-of-load summary accounts for them. The one
+			// exception is a server pinned to `"2026-07-28"` in
+			// mcp.json: the user opted into the stateless revision,
+			// so a failure there is unexpected and stays a warning.
 			let discovery;
 			try {
 				discovery = await client.discover();
 			} catch (error) {
-				notify(
-					`${server.url}: skills discovery failed: ${(error as Error).message}`,
-					server.protocol === "2026-07-28" ? "warning" : "info",
-				);
+				if (server.protocol === "2026-07-28") {
+					notify(
+						`${server.url}: skills discovery failed: ${(error as Error).message}`,
+						"warning",
+					);
+				}
 				continue;
 			}
-			if (!supportsSkills(discovery)) {
-				notify(`${server.url}: server/discover does not declare the Skills extension; skipping`, "info");
-				continue;
-			}
+			if (!supportsSkills(discovery)) continue;
+			skillsServers++;
 			// The server declared the Skills extension, so a
 			// skills/list failure is unexpected and stays a warning.
 			try {
@@ -97,6 +101,12 @@ export default function (pi: ExtensionAPI) {
 					notify(`${server.url}: skipping ${entry.uri}: ${reason}`, "warning");
 				}
 			}
+		}
+		if (servers.length > 0) {
+			notify(
+				`${skillsServers} of ${servers.length} MCP servers implement Skills; ${skillPaths.length} skill${skillPaths.length === 1 ? "" : "s"} loaded`,
+				"info",
+			);
 		}
 		return { skillPaths };
 	});
