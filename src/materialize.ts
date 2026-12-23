@@ -10,7 +10,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SkillClient, SkillEntry } from "./client.ts";
 
@@ -19,6 +19,28 @@ export class MaterializeError extends Error {}
 /** Cache directory for one server, keyed by a hash of its URL. */
 export function serverKey(url: string): string {
 	return createHash("sha256").update(url).digest("hex").slice(0, 16);
+}
+
+/**
+ * Delete per-server cache directories whose URL is no longer configured.
+ * Only directories named like a `serverKey` (16 lowercase hex chars) are
+ * touched, so unrelated files in the cache root are left alone. Servers
+ * that are still configured but currently unreachable keep their cache.
+ */
+export async function pruneStaleCache(cacheRoot: string, configuredUrls: string[]): Promise<void> {
+	let entries;
+	try {
+		entries = await readdir(cacheRoot, { withFileTypes: true });
+	} catch {
+		return; // No cache yet.
+	}
+	const live = new Set(configuredUrls.map(serverKey));
+	for (const entry of entries) {
+		if (entry.isDirectory() && /^[0-9a-f]{16}$/.test(entry.name) && !live.has(entry.name)) {
+			await rm(join(cacheRoot, entry.name), { recursive: true, force: true });
+			console.error(`[pi-mcp-skills] pruned stale cache for removed server: ${entry.name}`);
+		}
+	}
 }
 
 /** Local directory for a skill entry: `<root>/<serverKey>/<path of SKILL.md's parent>`. */

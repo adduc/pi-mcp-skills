@@ -26,7 +26,7 @@ import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { SkillClient } from "./src/client.ts";
 import { loadConfiguredServers } from "./src/mcp-config.ts";
-import { MaterializeError, materializeSkill } from "./src/materialize.ts";
+import { MaterializeError, materializeSkill, pruneStaleCache } from "./src/materialize.ts";
 
 export default function (pi: ExtensionAPI) {
 	const cacheRoot =
@@ -34,11 +34,14 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("resources_discover", async (event, ctx) => {
 		const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
-		const servers = await loadConfiguredServers({
+		const { servers, configuredUrls } = await loadConfiguredServers({
 			agentDir,
 			cwd: event.cwd ?? ctx.cwd,
 			projectTrusted: typeof ctx?.isProjectTrusted === "function" ? ctx.isProjectTrusted() : false,
 		});
+		// Drop cached skills of servers removed from mcp.json, so a reload
+		// does not leave them advertised from stale cache files.
+		await pruneStaleCache(cacheRoot, configuredUrls);
 		const skillPaths: string[] = [];
 		for (const server of servers) {
 			const client = new SkillClient(server);

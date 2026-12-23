@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import { after, before, test } from "node:test";
 import extension from "../index.ts";
-import { MaterializeError, frontmatterFields, sha256Hex, verifyBytes } from "../src/materialize.ts";
+import { MaterializeError, frontmatterFields, pruneStaleCache, serverKey, sha256Hex, verifyBytes } from "../src/materialize.ts";
 
 const SKILL_MD = `---
 name: greet
@@ -157,6 +157,32 @@ test("${VAR} and !command header values are resolved like Pi resolves them", asy
 test("with no mcp.json configured, discovery is a no-op", async () => {
 	process.env.PI_CODING_AGENT_DIR = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
 	assert.deepEqual((await discover(loadExtension(), process.cwd())).skillPaths, []);
+});
+
+test("pruneStaleCache removes only unconfigured server-key directories", async () => {
+	const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
+	const live = join(cacheRoot, serverKey("http://live/mcp"));
+	const stale = join(cacheRoot, serverKey("http://gone/mcp"));
+	await mkdir(live, { recursive: true });
+	await mkdir(stale, { recursive: true });
+	await writeFile(join(cacheRoot, "notes.txt"), "keep me");
+	await pruneStaleCache(cacheRoot, ["http://live/mcp"]);
+	await assert.rejects(() => readFile(join(stale, "missing"), "utf8"));
+	assert.equal(await readFile(join(cacheRoot, "notes.txt"), "utf8"), "keep me");
+	assert.deepEqual((await readdir(cacheRoot)).sort(), [serverKey("http://live/mcp"), "notes.txt"].sort());
+});
+
+test("removing a server from mcp.json prunes its cached skills on the next discover", async () => {
+	const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
+	const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
+	await writeMcpJson(agentDir, { fixture: { url: baseUrl } });
+	const handlers = loadExtension();
+	assert.equal((await discover(handlers, process.cwd())).skillPaths.length, 1);
+	await writeMcpJson(agentDir, {});
+	assert.deepEqual((await discover(handlers, process.cwd())).skillPaths, []);
+	await assert.rejects(() => readFile(join(cacheRoot, serverKey(baseUrl), "greet", "SKILL.md"), "utf8"));
 });
 
 test("verifyBytes and frontmatterFields reject bad manifests", async () => {

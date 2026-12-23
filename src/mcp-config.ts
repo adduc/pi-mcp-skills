@@ -98,7 +98,7 @@ export async function loadConfiguredServers(options: {
 	agentDir: string;
 	cwd: string;
 	projectTrusted: boolean;
-}): Promise<ConfiguredServer[]> {
+}): Promise<{ servers: ConfiguredServer[]; configuredUrls: string[] }> {
 	const byName = new Map<string, { name: string; entry: Entry }>();
 	const global = await readMcpServersFile(join(options.agentDir, "mcp.json"));
 	if (global) {
@@ -119,8 +119,13 @@ export async function loadConfiguredServers(options: {
 	}
 
 	const servers: ConfiguredServer[] = [];
+	// Every enabled HTTP server still configured, even one whose headers
+	// fail to resolve or that uses oauth/auth. Used to prune cached skills
+	// of servers that were actually removed, not merely unreachable.
+	const configuredUrls: string[] = [];
 	for (const { name, entry } of byName.values()) {
 		if (entry.enabled === false || typeof entry.url !== "string" || "command" in entry) continue;
+		configuredUrls.push(entry.url);
 		if ("oauth" in entry || "auth" in entry) {
 			console.error(
 				`[pi-mcp-skills] skipping ${name}: oauth/auth servers need Pi-managed tokens; skills fetch only uses headers`,
@@ -134,5 +139,5 @@ export async function loadConfiguredServers(options: {
 			console.error(`[pi-mcp-skills] skipping ${name}: ${(error as Error).message}`);
 		}
 	}
-	return servers;
+	return { servers, configuredUrls };
 }

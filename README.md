@@ -23,6 +23,9 @@ directly over Streamable HTTP instead of going through Pi's MCP client.
    server that is down is skipped without breaking the others.
 3. Skills land in the cache (default `~/.cache/pi-mcp-skills/<sha256 of
    URL>/<skill path>/`) and their directories are returned as `skillPaths`.
+   On each run, cache directories for servers no longer present in
+   `mcp.json` are pruned, so removed servers' skills stop being served
+   from stale cache files.
 
 ## Requirements
 
