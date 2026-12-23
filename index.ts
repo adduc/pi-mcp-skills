@@ -61,7 +61,7 @@ export default function (pi: ExtensionAPI) {
 				// doesn't declare the extension is skipped without probing.
 				const discovery = await client.discover();
 				if (!supportsSkills(discovery)) {
-					notify(`${server.url}: server/discover does not declare the Skills extension; skipping`, "warning");
+					notify(`${server.url}: server/discover does not declare the Skills extension; skipping`, "info");
 					continue;
 				}
 				entries = await client.listSkills();

@@ -191,9 +191,9 @@ test("servers that do not declare the Skills extension are not probed with skill
 		assert.deepEqual(listCalls, [], "skills/list must not be called without the declaration");
 		assert.ok(
 			result.notifications.some(
-				(n) => n.type === "warning" && n.message.includes("does not declare the Skills extension"),
+				(n) => n.type === "info" && n.message.includes("does not declare the Skills extension"),
 			),
-			`expected a warning notification, got ${JSON.stringify(result.notifications)}`,
+			`expected an info notification, got ${JSON.stringify(result.notifications)}`,
 		);
 	} finally {
 		for (const srv of servers) srv.close();
