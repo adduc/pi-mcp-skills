@@ -24,11 +24,6 @@ directly over Streamable HTTP instead of going through Pi's MCP client.
 3. Skills land in the cache (default `~/.cache/pi-mcp-skills/<sha256 of
    URL>/<skill path>/`) and their directories are returned as `skillPaths`.
 
-It also registers each server with Pi (`pi.registerMcpServer`, protocol
-`2026-07-28`, `direct` exposure) so the server's *tools* are available
-alongside its skills -- unless `PI_MCP_SKILLS_REGISTER_TOOLS=false`. A
-same-named entry in `mcp.json` takes precedence, as usual.
-
 ## Requirements
 
 Servers must speak the stateless MCP `2026-07-28` revision over
@@ -38,10 +33,15 @@ does). The client sends `_meta` plus the `MCP-Protocol-Version`,
 
 ## Configure
 
+No separate server list is needed: the extension queries the HTTP MCP
+servers already configured in Pi's `mcp.json` (`~/.pi/agent/mcp.json`,
+plus `.pi/mcp.json` in trusted projects). Add a server there with `pi mcp
+add --url ...` (or edit the file) and its skills are fetched on the next
+startup/`/reload`. stdio servers are ignored, as are servers using
+`oauth`/`auth` (Pi manages those tokens itself). Header values support
+`${VAR}` and `!command`, as in Pi.
+
 ```sh
-# No servers by default: set PI_MCP_SKILLS_SERVERS to fetch any skills.
-# Explicit servers (URL string, or { url, name?, headers?, description? })
-PI_MCP_SKILLS_SERVERS='[{"url":"http://127.0.0.1:18080/mcp","name":"hello-skills"}]' pi -e ./index.ts
 PI_MCP_SKILLS_CACHE_DIR=/tmp/skills-cache pi -e ./index.ts
 ```
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
@@ -82,26 +82,38 @@ before(async () => {
 
 after(() => server.close());
 
-test("resources_discover materializes the skill and returns its path", async () => {
-	const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
-	process.env.PI_MCP_SKILLS_SERVERS = JSON.stringify([{ url: baseUrl, name: "fixture" }]);
-	process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
-	process.env.PI_MCP_SKILLS_REGISTER_TOOLS = "false";
+async function writeMcpJson(dir: string, servers: Record<string, unknown>): Promise<void> {
+	await mkdir(dir, { recursive: true });
+	await writeFile(join(dir, "mcp.json"), JSON.stringify({ mcpServers: servers }));
+}
 
+function loadExtension() {
 	const handlers = new Map<string, (...args: unknown[]) => unknown>();
-	const registered: Array<[string, unknown]> = [];
-	const pi = {
+	extension({
 		on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.set(event, handler),
-		registerMcpServer: (name: string, config: unknown) => registered.push([name, config]),
-	};
-	extension(pi as never);
+	} as never);
+	return handlers;
+}
 
-	assert.deepEqual(registered, [], "registerTools=false should not register servers");
-	const discover = handlers.get("resources_discover");
-	assert.ok(discover);
-	const result = (await discover({ cwd: process.cwd(), reason: "startup" }, {})) as {
+async function discover(handlers: Map<string, (...args: unknown[]) => unknown>, cwd: string, trusted = false) {
+	return (await handlers.get("resources_discover")!({ cwd, reason: "startup" }, { cwd, isProjectTrusted: () => trusted })) as {
 		skillPaths: string[];
 	};
+}
+
+test("resources_discover materializes skills from the configured HTTP servers", async () => {
+	const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
+	const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+	await writeMcpJson(agentDir, {
+		fixture: { url: baseUrl },
+		stdio: { command: "echo", args: [] },
+		off: { url: baseUrl, enabled: false },
+	});
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
+
+	const handlers = loadExtension();
+	const result = await discover(handlers, process.cwd());
 	assert.equal(result.skillPaths.length, 1);
 	const dir = result.skillPaths[0];
 	assert.equal(await readFile(join(dir, "SKILL.md"), "utf8"), SKILL_MD);
@@ -112,36 +124,39 @@ test("resources_discover materializes the skill and returns its path", async () 
 
 test("a server that is down does not break discovery", async () => {
 	const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
-	process.env.PI_MCP_SKILLS_SERVERS = JSON.stringify([
-		"http://127.0.0.1:1/mcp", // nothing listening
-		{ url: baseUrl, name: "fixture" },
-	]);
+	const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+	await writeMcpJson(agentDir, {
+		down: { url: "http://127.0.0.1:1/mcp" }, // nothing listening
+		fixture: { url: baseUrl },
+	});
+	process.env.PI_CODING_AGENT_DIR = agentDir;
 	process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
-	const handlers = new Map<string, (...args: unknown[]) => unknown>();
-	extension({
-		on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.set(event, handler),
-		registerMcpServer: () => {},
-	} as never);
-	const result = (await handlers.get("resources_discover")!({ reason: "startup" }, {})) as {
-		skillPaths: string[];
-	};
+	const result = await discover(loadExtension(), process.cwd());
 	assert.equal(result.skillPaths.length, 1, "the healthy server still materializes");
 });
 
-test("with no PI_MCP_SKILLS_SERVERS configured, discovery is a no-op", async () => {
-	delete process.env.PI_MCP_SKILLS_SERVERS;
-	delete process.env.PI_MCP_SKILLS_REGISTER_TOOLS;
-	const handlers = new Map<string, (...args: unknown[]) => unknown>();
-	const registered: Array<[string, unknown]> = [];
-	extension({
-		on: (event: string, handler: (...args: unknown[]) => unknown) => handlers.set(event, handler),
-		registerMcpServer: (name: string, config: unknown) => registered.push([name, config]),
-	} as never);
-	assert.deepEqual(registered, [], "no servers should be registered");
-	const result = (await handlers.get("resources_discover")!({ reason: "startup" }, {})) as {
-		skillPaths: string[];
-	};
-	assert.deepEqual(result.skillPaths, []);
+test("project .pi/mcp.json is only read when the project is trusted", async () => {
+	const cacheRoot = await mkdtemp(join(tmpdir(), "pi-mcp-skills-"));
+	const agentDir = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+	const project = await mkdtemp(join(tmpdir(), "pi-mcp-skills-project-"));
+	await writeMcpJson(join(project, ".pi"), { fixture: { url: baseUrl } });
+	process.env.PI_CODING_AGENT_DIR = agentDir; // no global mcp.json
+	process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
+	assert.deepEqual((await discover(loadExtension(), project)).skillPaths, []);
+	assert.equal((await discover(loadExtension(), project, true)).skillPaths.length, 1);
+});
+
+test("${VAR} and !command header values are resolved like Pi resolves them", async () => {
+	const { resolveHeaderValue } = await import("../src/mcp-config.ts");
+	process.env.PI_MCP_SKILLS_TEST_TOKEN = "secret";
+	assert.equal(await resolveHeaderValue("Bearer ${PI_MCP_SKILLS_TEST_TOKEN}"), "Bearer secret");
+	assert.equal(await resolveHeaderValue("!printf 'from-command'"), "from-command");
+	await assert.rejects(() => resolveHeaderValue("${PI_MCP_SKILLS_TEST_UNSET}"));
+});
+
+test("with no mcp.json configured, discovery is a no-op", async () => {
+	process.env.PI_CODING_AGENT_DIR = await mkdtemp(join(tmpdir(), "pi-mcp-skills-agent-"));
+	assert.deepEqual((await discover(loadExtension(), process.cwd())).skillPaths, []);
 });
 
 test("verifyBytes and frontmatterFields reject bad manifests", async () => {

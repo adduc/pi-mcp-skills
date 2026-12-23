@@ -8,14 +8,11 @@
  * cache directory, and hands Pi the paths via `resources_discover`.
  * Pi then discovers them like any other filesystem skill (`/skill:<name>`).
  *
- * Configuration (environment variables):
- *   PI_MCP_SKILLS_SERVERS       JSON array of server entries. Each entry is
- *                               a URL string or { url, name?, headers?,
- *                               description?, registerTools? }. There is no
- *                               default: if unset, no servers are queried.
- *   PI_MCP_SKILLS_CACHE_DIR     Cache root. Default: ~/.cache/pi-mcp-skills
- *   PI_MCP_SKILLS_REGISTER_TOOLS "false" to skip registering the servers'
- *                               tools with Pi (skills are still fetched).
+ * The servers queried are the HTTP MCP servers already configured for Pi
+ * in `mcp.json` (`<agent-dir>/mcp.json`, plus `<cwd>/.pi/mcp.json` when
+ * the project is trusted) — no separate server list is needed. The only
+ * extension-specific setting is the cache root:
+ *   PI_MCP_SKILLS_CACHE_DIR     Default: ~/.cache/pi-mcp-skills
  *
  * Servers must speak the stateless MCP 2026-07-28 revision over
  * Streamable HTTP with plain-JSON responses (hello-skills-mcp does).
@@ -27,74 +24,21 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { SkillClient, type SkillClientOptions } from "./src/client.ts";
+import { SkillClient } from "./src/client.ts";
+import { loadConfiguredServers } from "./src/mcp-config.ts";
 import { MaterializeError, materializeSkill } from "./src/materialize.ts";
 
-interface ServerConfig extends SkillClientOptions {
-	name?: string;
-	description?: string;
-	registerTools?: boolean;
-}
-
-function parseServers(raw: string | undefined): ServerConfig[] {
-	if (!raw) return [];
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw);
-	} catch (error) {
-		console.error(`[pi-mcp-skills] PI_MCP_SKILLS_SERVERS is not valid JSON: ${(error as Error).message}`);
-		return [];
-	}
-	if (!Array.isArray(parsed)) {
-		console.error("[pi-mcp-skills] PI_MCP_SKILLS_SERVERS must be a JSON array");
-		return [];
-	}
-	const servers: ServerConfig[] = [];
-	for (const entry of parsed) {
-		if (typeof entry === "string") servers.push({ url: entry });
-		else if (entry && typeof entry === "object" && typeof (entry as ServerConfig).url === "string") {
-			servers.push(entry as ServerConfig);
-		} else {
-			console.error(`[pi-mcp-skills] skipping invalid server entry: ${JSON.stringify(entry)}`);
-		}
-	}
-	return servers;
-}
-
-function serverName(server: ServerConfig, index: number): string {
-	if (server.name) return server.name;
-	const host = new URL(server.url).hostname.replace(/[^a-zA-Z0-9_-]/g, "-") || "server";
-	return index === 0 ? `mcp-skills-${host}` : `mcp-skills-${host}-${index}`;
-}
-
 export default function (pi: ExtensionAPI) {
-	const servers = parseServers(process.env.PI_MCP_SKILLS_SERVERS);
 	const cacheRoot =
 		process.env.PI_MCP_SKILLS_CACHE_DIR ?? join(homedir(), ".cache", "pi-mcp-skills");
-	const registerTools = process.env.PI_MCP_SKILLS_REGISTER_TOOLS !== "false";
 
-	// Also expose the servers' tools through Pi's built-in MCP support.
-	// (mcp.json entries with the same name take precedence, per Pi's rules.)
-	if (registerTools) {
-		servers.forEach((server, index) => {
-			try {
-				pi.registerMcpServer(serverName(server, index), {
-					url: server.url,
-					...(server.headers ? { headers: server.headers } : {}),
-					protocol: "2026-07-28",
-					exposure: "direct",
-					description:
-						server.description ?? "Skills and tools served over MCP (SEP-2640).",
-				});
-			} catch (error) {
-				console.error(
-					`[pi-mcp-skills] could not register ${server.url}: ${(error as Error).message}`,
-				);
-			}
+	pi.on("resources_discover", async (event, ctx) => {
+		const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+		const servers = await loadConfiguredServers({
+			agentDir,
+			cwd: event.cwd ?? ctx.cwd,
+			projectTrusted: typeof ctx?.isProjectTrusted === "function" ? ctx.isProjectTrusted() : false,
 		});
-	}
-
-	pi.on("resources_discover", async () => {
 		const skillPaths: string[] = [];
 		for (const server of servers) {
 			const client = new SkillClient(server);
