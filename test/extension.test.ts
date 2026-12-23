@@ -104,9 +104,17 @@ function loadExtension() {
 }
 
 async function discover(handlers: Map<string, (...args: unknown[]) => unknown>, cwd: string, trusted = false) {
-	return (await handlers.get("resources_discover")!({ cwd, reason: "startup" }, { cwd, isProjectTrusted: () => trusted })) as {
-		skillPaths: string[];
-	};
+	const notifications: Array<{ message: string; type?: string }> = [];
+	const result = (await handlers.get("resources_discover")!(
+		{ cwd, reason: "startup" },
+		{
+			cwd,
+			isProjectTrusted: () => trusted,
+			hasUI: true,
+			ui: { notify: (message: string, type?: string) => notifications.push({ message, type }) },
+		},
+	)) as { skillPaths: string[] };
+	return { ...result, notifications };
 }
 
 test("resources_discover materializes skills from the configured HTTP servers", async () => {
@@ -178,8 +186,15 @@ test("servers that do not declare the Skills extension are not probed with skill
 		});
 		process.env.PI_CODING_AGENT_DIR = agentDir;
 		process.env.PI_MCP_SKILLS_CACHE_DIR = cacheRoot;
-		assert.deepEqual((await discover(loadExtension(), process.cwd())).skillPaths, []);
+		const result = await discover(loadExtension(), process.cwd());
+		assert.deepEqual(result.skillPaths, []);
 		assert.deepEqual(listCalls, [], "skills/list must not be called without the declaration");
+		assert.ok(
+			result.notifications.some(
+				(n) => n.type === "warning" && n.message.includes("does not declare the Skills extension"),
+			),
+			`expected a warning notification, got ${JSON.stringify(result.notifications)}`,
+		);
 	} finally {
 		for (const srv of servers) srv.close();
 	}

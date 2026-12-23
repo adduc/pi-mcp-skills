@@ -53,9 +53,9 @@ startup/`/reload`. stdio servers are ignored, as are servers using
 PI_MCP_SKILLS_CACHE_DIR=/tmp/skills-cache pi -e ./index.ts
 ```
 
-Diagnostic logging is off by default (Pi has no silent logger for
-extensions, so `console.*` would show in the TUI). Set
-`PI_MCP_SKILLS_DEBUG=1` to print materialize/skip diagnostics to stderr.
+Servers and skills that are skipped are reported via `ctx.ui.notify`
+(when `ctx.hasUI`), instead of `console.error`, so diagnostics render
+through Pi rather than over its UI.
 
 Or install it as a Pi package (`pi install` from this directory / git
 source) so it loads on every session.

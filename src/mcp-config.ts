@@ -17,7 +17,7 @@ import { exec } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { debugLog } from "./debug.ts";
+import { noopNotify, type NotifyFn } from "./notify.ts";
 
 const execAsync = promisify(exec);
 
@@ -29,7 +29,10 @@ export interface ConfiguredServer {
 
 type Entry = Record<string, unknown>;
 
-async function readMcpServersFile(path: string): Promise<Map<string, Entry> | null> {
+async function readMcpServersFile(
+	path: string,
+	notify: NotifyFn = noopNotify,
+): Promise<Map<string, Entry> | null> {
 	let text: string;
 	try {
 		text = await readFile(path, "utf8");
@@ -40,7 +43,7 @@ async function readMcpServersFile(path: string): Promise<Map<string, Entry> | nu
 	try {
 		parsed = JSON.parse(text);
 	} catch (error) {
-		debugLog(`${path}: not valid JSON: ${(error as Error).message}`);
+		notify(`${path}: not valid JSON: ${(error as Error).message}`, "warning");
 		return null;
 	}
 	const servers = (parsed as { mcpServers?: unknown })?.mcpServers;
@@ -99,14 +102,16 @@ export async function loadConfiguredServers(options: {
 	agentDir: string;
 	cwd: string;
 	projectTrusted: boolean;
+	notify?: NotifyFn;
 }): Promise<{ servers: ConfiguredServer[]; configuredUrls: string[] }> {
+	const notify = options.notify ?? noopNotify;
 	const byName = new Map<string, { name: string; entry: Entry }>();
-	const global = await readMcpServersFile(join(options.agentDir, "mcp.json"));
+	const global = await readMcpServersFile(join(options.agentDir, "mcp.json"), notify);
 	if (global) {
 		for (const [name, entry] of global) byName.set(normalizeName(name), { name, entry });
 	}
 	if (options.projectTrusted) {
-		const project = await readMcpServersFile(join(options.cwd, ".pi", "mcp.json"));
+		const project = await readMcpServersFile(join(options.cwd, ".pi", "mcp.json"), notify);
 		if (project) {
 			for (const [name, entry] of project) {
 				const key = normalizeName(name);
@@ -128,8 +133,9 @@ export async function loadConfiguredServers(options: {
 		if (entry.enabled === false || typeof entry.url !== "string" || "command" in entry) continue;
 		configuredUrls.push(entry.url);
 		if ("oauth" in entry || "auth" in entry) {
-			debugLog(
+			notify(
 				`skipping ${name}: oauth/auth servers need Pi-managed tokens; skills fetch only uses headers`,
+				"warning",
 			);
 			continue;
 		}
@@ -137,7 +143,7 @@ export async function loadConfiguredServers(options: {
 			const headers = await resolveHeaders(entry.headers, name);
 			servers.push({ name, url: entry.url, ...(headers ? { headers } : {}) });
 		} catch (error) {
-			debugLog(`skipping ${name}: ${(error as Error).message}`);
+			notify(`skipping ${name}: ${(error as Error).message}`, "warning");
 		}
 	}
 	return { servers, configuredUrls };

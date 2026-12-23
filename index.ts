@@ -13,8 +13,10 @@
  * the project is trusted) — no separate server list is needed. The
  * extension-specific settings are:
  *   PI_MCP_SKILLS_CACHE_DIR     Default: ~/.cache/pi-mcp-skills
- *   PI_MCP_SKILLS_DEBUG=1       Enable diagnostic logging to stderr;
- *                               off by default (Pi has no silent logger)
+ *
+ * Skipped servers and skills are reported via `ctx.ui.notify` (when
+ * `ctx.hasUI`), not `console.error`, so diagnostics render through Pi
+ * instead of over its UI.
  *
  * Servers must speak the stateless MCP 2026-07-28 revision over
  * Streamable HTTP with plain-JSON responses (hello-skills-mcp does).
@@ -27,7 +29,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { SkillClient, supportsSkills } from "./src/client.ts";
-import { debugLog } from "./src/debug.ts";
+import { makeNotifier } from "./src/notify.ts";
 import { loadConfiguredServers } from "./src/mcp-config.ts";
 import { MaterializeError, materializeSkill, pruneStaleCache } from "./src/materialize.ts";
 
@@ -36,15 +38,17 @@ export default function (pi: ExtensionAPI) {
 		process.env.PI_MCP_SKILLS_CACHE_DIR ?? join(homedir(), ".cache", "pi-mcp-skills");
 
 	pi.on("resources_discover", async (event, ctx) => {
+		const notify = makeNotifier(ctx);
 		const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 		const { servers, configuredUrls } = await loadConfiguredServers({
 			agentDir,
 			cwd: event.cwd ?? ctx.cwd,
 			projectTrusted: typeof ctx?.isProjectTrusted === "function" ? ctx.isProjectTrusted() : false,
+			notify,
 		});
 		// Drop cached skills of servers removed from mcp.json, so a reload
 		// does not leave them advertised from stale cache files.
-		await pruneStaleCache(cacheRoot, configuredUrls);
+		await pruneStaleCache(cacheRoot, configuredUrls, notify);
 		const skillPaths: string[] = [];
 		for (const server of servers) {
 			const client = new SkillClient(server);
@@ -57,23 +61,22 @@ export default function (pi: ExtensionAPI) {
 				// doesn't declare the extension is skipped without probing.
 				const discovery = await client.discover();
 				if (!supportsSkills(discovery)) {
-					debugLog(`${server.url}: server/discover does not declare the Skills extension; skipping`);
+					notify(`${server.url}: server/discover does not declare the Skills extension; skipping`, "warning");
 					continue;
 				}
 				entries = await client.listSkills();
 			} catch (error) {
-				debugLog(`${server.url}: skills discovery failed: ${(error as Error).message}`);
+				notify(`${server.url}: skills discovery failed: ${(error as Error).message}`, "warning");
 				continue;
 			}
 			for (const entry of entries) {
 				try {
 					const dir = await materializeSkill(client, server.url, entry, cacheRoot);
 					skillPaths.push(dir);
-					debugLog(`materialized ${entry.uri} -> ${dir}`);
 				} catch (error) {
 					const reason =
 						error instanceof MaterializeError ? error.message : (error as Error).message;
-					debugLog(`${server.url}: skipping ${entry.uri}: ${reason}`);
+					notify(`${server.url}: skipping ${entry.uri}: ${reason}`, "warning");
 				}
 			}
 		}

@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { SkillClient, SkillEntry } from "./client.ts";
-import { debugLog } from "./debug.ts";
+import { noopNotify, type NotifyFn } from "./notify.ts";
 
 export class MaterializeError extends Error {}
 
@@ -28,7 +28,11 @@ export function serverKey(url: string): string {
  * touched, so unrelated files in the cache root are left alone. Servers
  * that are still configured but currently unreachable keep their cache.
  */
-export async function pruneStaleCache(cacheRoot: string, configuredUrls: string[]): Promise<void> {
+export async function pruneStaleCache(
+	cacheRoot: string,
+	configuredUrls: string[],
+	notify: NotifyFn = noopNotify,
+): Promise<void> {
 	let entries;
 	try {
 		entries = await readdir(cacheRoot, { withFileTypes: true });
@@ -39,7 +43,7 @@ export async function pruneStaleCache(cacheRoot: string, configuredUrls: string[
 	for (const entry of entries) {
 		if (entry.isDirectory() && /^[0-9a-f]{16}$/.test(entry.name) && !live.has(entry.name)) {
 			await rm(join(cacheRoot, entry.name), { recursive: true, force: true });
-			debugLog(`pruned stale cache for removed server: ${entry.name}`);
+			notify(`pruned stale cache for removed server: ${entry.name}`);
 		}
 	}
 }
